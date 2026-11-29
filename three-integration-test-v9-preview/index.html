@@ -904,6 +904,14 @@ const npcs=pedestrianCells.map((cell,id)=>{
  return {id,x:start[0],z:start[1],yaw:0,health:100,state:'walking',stateTimer:0,respawnTimer:0,
   hurtCooldown:0,walkPhase:id*.7,route,routeIndex:1,attackCooldown:.4+id*.2,combatTarget:null,punchTimer:0,owner:false};
 });
+// Four pink female NPCs on separate blocks, away from the four male NPCs.
+const pinkFemalePedestrianCells=[[-2,1],[1,1],[0,-2],[-1,-2]];
+pinkFemalePedestrianCells.forEach((cell,index)=>{
+ const id=pedestrianCells.length+index;
+ const route=makeSidewalkRoute(cell[0],cell[1]),start=route[0];
+ npcs.push({id,x:start[0],z:start[1],yaw:0,health:100,state:'walking',stateTimer:0,respawnTimer:0,
+  hurtCooldown:0,walkPhase:id*.7,route,routeIndex:1,attackCooldown:.4+id*.2,combatTarget:null,punchTimer:0,owner:false,isPinkFemale:true});
+});
 // DINDU_TWO_CYCLISTS_V1: two visual bicycle NPCs with separate city routes.
 const cyclists=[
   {
@@ -2680,7 +2688,7 @@ function drawMini(ctx,w,h,large){
   npcs.forEach(n=>{
     if(n.state==='down'||!inside(n.x,n.z))return;
     ctx.beginPath();ctx.arc(sx(n.x),sy(n.z),large?4.3:3.4,0,Math.PI*2);
-    ctx.fillStyle='#3b82f6';ctx.fill();ctx.lineWidth=1;ctx.strokeStyle='#ffffff';ctx.stroke();
+    ctx.fillStyle=n.isPinkFemale?'#ff63bd':'#3b82f6';ctx.fill();ctx.lineWidth=1;ctx.strokeStyle='#ffffff';ctx.stroke();
   });
 
   // Bicycle markers are vector-drawn so Android does not depend on emoji fonts.
@@ -3461,6 +3469,12 @@ showToast('Tap ENTER DINDU CITY to begin.');
     araNpcTemplate.updateMatrixWorld(true);
     console.info('DINDU Ara NPC GLB loaded:',{fit:araNpcFit,animations:araNpcGLTF.animations.map(c=>c.name)});
     console.info('DINDU female NPC GLB loaded:',femaleNpcFit);
+    // DINDU_PINK_FEMALE_NPCS_V1: independent female character and native clips.
+    const pinkFemaleNpcGLTF=await loader.loadAsync('./assets/dindu-female-pink-npc.glb');
+    const pinkFemaleNpcTemplate=pinkFemaleNpcGLTF.scene;
+    const pinkFemaleNpcFit=fitModel(pinkFemaleNpcTemplate,1.78,null);
+    pinkFemaleNpcTemplate.updateMatrixWorld(true);
+    console.info('DINDU pink female NPC GLB loaded:',{fit:pinkFemaleNpcFit,animations:pinkFemaleNpcGLTF.animations.map(c=>c.name)});
 
     // Original cyclist assets: preserve their materials, geometry and relative transforms.
     const cyclistRiderGLTF=await loader.loadAsync('./assets/dindu-cyclist-original.glb');
@@ -3800,7 +3814,8 @@ showToast('Tap ENTER DINDU CITY to begin.');
     const makeHuman=(cloneModel=true,npcVariant=null,customTemplate=null,rigKey=null)=>{
       const group=new THREE.Group();
       const isFemaleNpc=npcVariant!==null&&npcVariant>=4&&npcVariant<=9;
-      const isAraNpc=customTemplate===araNpcTemplate;
+      const isPinkFemaleNpc=customTemplate===pinkFemaleNpcTemplate;
+      const isAraNpc=customTemplate===araNpcTemplate||isPinkFemaleNpc;
       const sourceTemplate=customTemplate||(isFemaleNpc?femaleNpcTemplate:playerTemplate);
       const model=cloneModel?SkeletonUtils.clone(sourceTemplate):sourceTemplate;
       if(!isAraNpc){if(isFemaleNpc)applyDinduFemaleNpcAppearance(model,npcVariant);
@@ -3842,10 +3857,20 @@ showToast('Tap ENTER DINDU CITY to begin.');
          if(o.isBone)restPose.push({bone:o,position:o.position.clone(),quaternion:o.quaternion.clone(),scale:o.scale.clone()});
        });
        const mixer=new THREE.AnimationMixer(model);
-       const clips=customTemplate===araNpcTemplate?(araNpcGLTF.animations||[]):(customTemplate?[]:(playerGLTF.animations||[]));
+       const clips=customTemplate===araNpcTemplate?(araNpcGLTF.animations||[]):
+         (customTemplate===pinkFemaleNpcTemplate?(pinkFemaleNpcGLTF.animations||[]):
+         (customTemplate?[]:(playerGLTF.animations||[])));
        const find=(pattern)=>{
          let resolved=pattern;
-         if(isAraNpc){
+         if(isPinkFemaleNpc){
+           const key=pattern.source;
+           if(key==='^idle$')resolved=/look around/i;
+           else if(key==='casual.?walk'||key==='^(walking|walk)$')resolved=/^model walk \(catwalk\)-loop$/i;
+           else if(key==='^running$|^run$')resolved=/^run-loop$/i;
+           else if(key==='punch|attack|fight')resolved=/^punch$/i;
+           else if(key==='^dead$|death')resolved=/^knockdown$/i;
+           else if(key==='^arise$|get.?up|stand.?up')resolved=/get up \(from back\)/i;
+         }else if(isAraNpc){
            const key=pattern.source;
            if(key==='^idle$')resolved=/look around/i;
            else if(key==='casual.?walk'||key==='^(walking|walk)$'||key==='^running$|^run$')resolved=/^walk-loop$/i;
@@ -4782,7 +4807,9 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
     // natural shoulder/chest width. This changes X only, never vertical scale.
     playerActor.model.scale.x *= 1.08;
     playerActor.model.updateMatrixWorld(true);
-    const npcActors=link.npcs.map((npc,i)=>makeHuman(true,i,araNpcTemplate,'ara-npc'));
+    const npcActors=link.npcs.map((npc,i)=>npc.isPinkFemale
+      ?makeHuman(true,null,pinkFemaleNpcTemplate,'pink-female-npc')
+      :makeHuman(true,i,araNpcTemplate,'ara-npc'));
 
     const makeCyclist=(data)=>{
       const group=new THREE.Group();
@@ -5329,7 +5356,9 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
          applyHeadLook(playerActor,headYaw,headPitch,1,dt);
        }
       link.npcs.forEach((npc,i)=>{
-        if(!npcActors[i])npcActors[i]=makeHuman(true,i,araNpcTemplate,'ara-npc');
+        if(!npcActors[i])npcActors[i]=npc.isPinkFemale
+          ?makeHuman(true,null,pinkFemaleNpcTemplate,'pink-female-npc')
+          :makeHuman(true,i,araNpcTemplate,'ara-npc');
         const actor=npcActors[i];
     actor.userData.npcDanceCooldown=(actor.userData.npcDanceCooldown|| (6+Math.random()*12))-dt;
     actor.userData.npcDanceTime=Math.max(0,(actor.userData.npcDanceTime||0)-dt);
