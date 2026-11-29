@@ -4711,7 +4711,7 @@ const makeCar=(tint,modelType='sedan')=>{
       group.scale.set(typeScale[0],typeScale[1],typeScale[2]);
       scene.add(group);return group;
     };
-const playerActor=makeHuman(true,null,araTemplate,'ara');
+const playerActor=makeHuman(true);
     window.__DINDU3D_ANIMATION_API__ = {
       attackDuration(){
         const name=link.animationState.punchCombo?'packPunchCombo':'packPunch';
@@ -4809,7 +4809,7 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
     playerActor.model.updateMatrixWorld(true);
     const npcActors=link.npcs.map((npc,i)=>npc.isPinkFemale
       ?makeHuman(true,null,pinkFemaleNpcTemplate,'pink-female-npc')
-      :makeHuman(true,i,araNpcTemplate,'ara-npc'));
+      :makeHuman(true,i));
 
     const makeCyclist=(data)=>{
       const group=new THREE.Group();
@@ -4916,7 +4916,7 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
     }
     const trafficDrivers=trafficActors.map(car=>attachDriver(car,'driver'));
     const trafficPassengers=trafficActors.map(car=>attachDriver(car,'passenger'));
-    const playerDriver=attachDriver(activeCar,'driver',araTemplate);
+    const playerDriver=attachDriver(activeCar,'driver');
 
     const clock=new THREE.Clock();
     let visualPlayerYaw=null;
@@ -5358,7 +5358,7 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
       link.npcs.forEach((npc,i)=>{
         if(!npcActors[i])npcActors[i]=npc.isPinkFemale
           ?makeHuman(true,null,pinkFemaleNpcTemplate,'pink-female-npc')
-          :makeHuman(true,i,araNpcTemplate,'ara-npc');
+          :makeHuman(true,i);
         const actor=npcActors[i];
     actor.userData.npcDanceCooldown=(actor.userData.npcDanceCooldown|| (6+Math.random()*12))-dt;
     actor.userData.npcDanceTime=Math.max(0,(actor.userData.npcDanceTime||0)-dt);
