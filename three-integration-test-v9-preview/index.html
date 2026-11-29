@@ -1585,7 +1585,20 @@ function npcBlocked(n,x,z){
  if(obstacles.some(o=>x>o.minX-.48&&x<o.maxX+.48&&z>o.minZ-.48&&z<o.maxZ+.48))return true;
  if(parkedCars.some(c=>!c.reclaimed&&vehiclePointBlocked(x,z,c,.42)))return true;
  if(trafficCars.some(c=>!c.stolen&&vehiclePointBlocked(x,z,c,.48)))return true;
- return npcs.some(other=>other!==n&&other.state!=='down'&&distance(x,z,other.x,other.z)<.72);
+ if(!player.inCar&&playerDownTimer<=0&&player.y<.55){
+  const before=Math.hypot(n.x-player.x,n.z-player.z),after=Math.hypot(x-player.x,z-player.z);
+  if(after<.78&&after<before-.001)return true;
+ }
+ for(const other of npcs){
+  if(other===n)continue;
+  const before=Math.hypot(n.x-other.x,n.z-other.z),after=Math.hypot(x-other.x,z-other.z);
+  if(after<.76&&after<before-.001)return true;
+ }
+ for(const c of cyclists){
+  const before=Math.hypot(n.x-c.x,n.z-c.z),after=Math.hypot(x-c.x,z-c.z);
+  if(after<.76&&after<before-.001)return true;
+ }
+ return false;
 }
 function damagePlayer(amount){
  if(player.inCar||playerHurtCooldown>0||playerHealth<=0)return;
@@ -1614,7 +1627,7 @@ function damagePlayerFromPunch(amount=9,attacker=null){
 function updateNpcs(dt){
  for(const n of npcs){
   n.hitReactionTimer=Math.max(0,(n.hitReactionTimer||0)-dt);
-  n.hurtCooldown=Math.max(0,n.hurtCooldown-dt);n.attackCooldown=Math.max(0,(n.attackCooldown||0)-dt);
+  n.hurtCooldown=Math.max(0,n.hurtCooldown-dt);n.vehicleImpactCooldown=Math.max(0,(n.vehicleImpactCooldown||0)-dt);n.attackCooldown=Math.max(0,(n.attackCooldown||0)-dt);
   n.punchTimer=Math.max(0,(n.punchTimer||0)-dt);
   if(n.manualInteraction){n.combatTarget=null;n.punchTimer=0;continue;}
   if(n.state==='down'){
@@ -1672,7 +1685,7 @@ function updateNpcs(dt){
  }
 }
 function vehicleHitsPerson(car,x,z,speed){
- if(Math.abs(speed)<1.25)return false;
+ if(Math.abs(speed)<.28)return false;
  const dx=x-car.x,dz=z-car.z,fx=Math.sin(car.yaw),fz=Math.cos(car.yaw);
  const longitudinal=dx*fx+dz*fz,lateral=Math.abs(dx*fz-dz*fx);
  const frontHit=longitudinal>1.45&&longitudinal<2.75&&lateral<1.28&&speed>0;
@@ -1680,7 +1693,57 @@ function vehicleHitsPerson(car,x,z,speed){
  const underCar=Math.abs(longitudinal)<1.48&&lateral<.78;
  return frontHit||rearHit||underCar;
 }
+function applyVehicleImpact(car,target,isPlayer=false,dt=.016){
+ const speed=Math.abs(Number(car.speed)||0);
+ if(speed<.28)return false;
+ if(isPlayer){if(playerVehicleImpactCooldown>0)return false;}
+ else if((target.vehicleImpactCooldown||0)>0)return false;
+ const dx=target.x-car.x,dz=target.z-car.z;
+ let length=Math.hypot(dx,dz);
+ let dirX,dirZ;
+ if(length>.001){dirX=dx/length;dirZ=dz/length;}
+ else{
+  const direction=Math.sign(Number(car.speed)||1);
+  dirX=Math.sin(car.yaw||0)*direction;
+  dirZ=Math.cos(car.yaw||0)*direction;
+ }
+ const push=Math.min(.34,.01+speed*dt*(.34+speed*.025));
+ const nx=target.x+dirX*push,nz=target.z+dirZ*push;
+ const sourceCar=car.sourceCar||car;
+ let blocked=obstacles.some(o=>nx>o.minX-.40&&nx<o.maxX+.40&&nz>o.minZ-.40&&nz<o.maxZ+.40);
+ if(isPlayer){
+  blocked=blocked||npcs.some(n=>Math.hypot(nx-n.x,nz-n.z)<.76);
+  blocked=blocked||cyclists.some(c=>Math.hypot(nx-c.x,nz-c.z)<.76);
+  blocked=blocked||parkedCars.some(c=>!c.reclaimed&&c!==sourceCar&&vehiclePointBlocked(nx,nz,c,.48));
+  blocked=blocked||trafficCars.some(c=>c!==sourceCar&&!c.stolen&&vehiclePointBlocked(nx,nz,c,.48));
+ }else{
+  blocked=blocked||npcs.some(n=>n!==target&&Math.hypot(nx-n.x,nz-n.z)<.76);
+  blocked=blocked||(!player.inCar&&Math.hypot(nx-player.x,nz-player.z)<.78);
+  blocked=blocked||cyclists.some(c=>Math.hypot(nx-c.x,nz-c.z)<.76);
+  blocked=blocked||parkedCars.some(c=>!c.reclaimed&&c!==sourceCar&&vehiclePointBlocked(nx,nz,c,.42));
+  blocked=blocked||trafficCars.some(c=>c!==sourceCar&&!c.stolen&&vehiclePointBlocked(nx,nz,c,.48));
+ }
+ if(blocked){
+  car.speed=0;
+  if(car.sourcePlayer)carSpeed=0;
+  return false;
+ }
+ target.x=nx;target.z=nz;
+ if(isPlayer){
+  playerVehicleImpactCooldown=.12;
+  if(speed>8.5)damagePlayer(Math.min(8,Math.round((speed-7)*.30)));
+ }else{
+  target.vehicleImpactCooldown=.12;
+  if(speed>7.0)damageNpc(target,Math.min(22,Math.round((speed-5)*1.25)),{kind:'vehicle'});
+  else if(target.state!=='down'&&target.state!=='gettingUp'){
+   target.state='staggered';target.stateTimer=.18;
+  }
+ }
+ return true;
+}
+
 function updateStage3Simulation(dt){
+ playerVehicleImpactCooldown=Math.max(0,playerVehicleImpactCooldown-dt);
  playerHitReactionTimer=Math.max(0,playerHitReactionTimer-dt);
  playerHurtCooldown=Math.max(0,playerHurtCooldown-dt);playerPunchWindow=Math.max(0,playerPunchWindow-dt);
  if(playerPunchWindow<=0)playerPunchHits=0;
@@ -1690,17 +1753,16 @@ function updateStage3Simulation(dt){
   if(car.stolen)continue;
   for(const n of npcs){
    if(n.state!=='down'&&n.state!=='gettingUp'&&vehicleHitsPerson(car,n.x,n.z,car.speed)){
-    damageNpc(n,48,{kind:'vehicle'});car.speed=Math.min(car.speed,Math.max(1.1,car.speed*.72));
+    applyVehicleImpact(car,n,false,dt);car.speed=Math.min(car.speed,Math.max(0,car.speed*.72));
    }
   }
   if(!player.inCar&&playerDownTimer<=0&&vehicleHitsPerson(car,player.x,player.z,car.speed)){
-   damagePlayer(16);const push=Math.sign(car.speed||1);
-   player.x+=Math.sin(car.yaw)*push*.18;player.z+=Math.cos(car.yaw)*push*.18;
+   applyVehicleImpact(car,player,true,dt);
   }
  }
- if(player.inCar&&Math.abs(carSpeed)>1.25){
-  const car={x:player.x,z:player.z,yaw:player.yaw};
-  for(const n of npcs)if(n.state!=='down'&&n.state!=='gettingUp'&&vehicleHitsPerson(car,n.x,n.z,carSpeed))damageNpc(n,48,{kind:'vehicle'});
+ if(player.inCar&&Math.abs(carSpeed)>.28){
+  const car={x:player.x,z:player.z,yaw:player.yaw,speed:carSpeed,sourceCar:parkedCars[player.carIndex]||null,sourcePlayer:true};
+  for(const n of npcs)if(n.state!=='down'&&n.state!=='gettingUp'&&vehicleHitsPerson(car,n.x,n.z,carSpeed))applyVehicleImpact(car,n,false,dt);
   if(trafficCars.some(c=>!c.stolen&&distance(player.x,player.z,c.x,c.z)<3.1))carSpeed=0;
  }
  if(playerHealth<=0&&playerDownTimer>0){
@@ -2142,6 +2204,61 @@ function dynamicScene(time){
 }
 
 
+let playerCarClimbTarget=null;
+let playerVehicleImpactCooldown=0;
+
+function getCarRoofProfile(car){
+  const type=car?.modelType||'sedan';
+  const profiles={
+    sedan:{halfWidth:.50,halfDepth:.70,height:1.49},
+    hatchback:{halfWidth:.49,halfDepth:.62,height:1.51},
+    'older-sedan':{halfWidth:.51,halfDepth:.75,height:1.49},
+    suv:{halfWidth:.55,halfDepth:.70,height:1.73},
+    wagon:{halfWidth:.51,halfDepth:.74,height:1.57},
+    van:{halfWidth:.59,halfDepth:.61,height:1.82},
+    'kairo-piko':{halfWidth:.78,halfDepth:.70,height:1.55}
+  };
+  return profiles[type]||profiles.sedan;
+}
+
+function getCarRoofPlatform(x,z){
+  for(const car of parkedCars){
+    if(!car||car.reclaimed)continue;
+    const profile=getCarRoofProfile(car);
+    const dx=x-car.x,dz=z-car.z;
+    const co=Math.cos(car.yaw||0),si=Math.sin(car.yaw||0);
+    const lx=dx*co-dz*si,lz=dx*si+dz*co;
+    if(Math.abs(lx)<=profile.halfWidth&&Math.abs(lz)<=profile.halfDepth){
+      return {car,height:profile.height,halfWidth:profile.halfWidth,halfDepth:profile.halfDepth};
+    }
+  }
+  return null;
+}
+
+function findCarClimbJumpTarget(){
+  const fx=Math.sin(player.yaw||0),fz=Math.cos(player.yaw||0);
+  let best=null,bestDistance=4.8;
+  for(const car of parkedCars){
+    if(!car||car.reclaimed)continue;
+    const profile=getCarRoofProfile(car);
+    const dx=player.x-car.x,dz=player.z-car.z;
+    const co=Math.cos(car.yaw||0),si=Math.sin(car.yaw||0);
+    const lx=dx*co-dz*si,lz=dx*si+dz*co;
+    const tx=Math.max(-profile.halfWidth*.80,Math.min(profile.halfWidth*.80,lx));
+    const tz=Math.max(-profile.halfDepth*.80,Math.min(profile.halfDepth*.80,lz));
+    const worldX=car.x+tx*co+tz*si;
+    const worldZ=car.z-tx*si+tz*co;
+    const vx=worldX-player.x,vz=worldZ-player.z;
+    const distance=Math.hypot(vx,vz);
+    if(distance<.22||distance>bestDistance)continue;
+    const facing=(vx*fx+vz*fz)/(distance||1);
+    if(facing<.05)continue;
+    bestDistance=distance;
+    best={car,x:worldX,z:worldZ,height:profile.height};
+  }
+  return best;
+}
+
 function isBlocked(x,z){
  if(Math.abs(x)>100||Math.abs(z)>100)return true;
  const r=player.inCar?1.2:.48;
@@ -2151,12 +2268,21 @@ function isBlocked(x,z){
   if(parkedCars.some((c,i)=>!c.reclaimed&&i!==player.carIndex&&vehicleBoxesOverlap(proposed,c,.06)))return true;
   if(trafficCars.some(c=>!c.stolen&&vehicleBoxesOverlap(proposed,c,.06)))return true;
  }else{
-  if(parkedCars.some(c=>!c.reclaimed&&vehiclePointBlocked(x,z,c,.48)))return true;
-  if(trafficCars.some(c=>!c.stolen&&vehiclePointBlocked(x,z,c,.48)))return true;
+  if(player.y<.55){
+   for(const n of npcs){
+    const before=Math.hypot(player.x-n.x,player.z-n.z),after=Math.hypot(x-n.x,z-n.z);
+    if(after<.78&&after<before-.001)return true;
+   }
+   for(const c of cyclists){
+    const before=Math.hypot(player.x-c.x,player.z-c.z),after=Math.hypot(x-c.x,z-c.z);
+    if(after<.76&&after<before-.001)return true;
+   }
+  }
+  if(parkedCars.some(c=>!c.reclaimed&&player.y<getCarRoofProfile(c).height-.08&&vehiclePointBlocked(x,z,c,.48)))return true;
+  if(trafficCars.some(c=>!c.stolen&&player.y<(c.modelType==='kairo-piko'?1.67:1.51)-.08&&vehiclePointBlocked(x,z,c,.48)))return true;
  }
  return false;
 }
-
 function updateSprintStamina(dt){
   const gameActive=running&&!paused&&!player.inCar&&!pendingVehicleEntry&&playerDownTimer<=0&&!sneakMode;
   // The short-tap jump gesture does not count as a sprint hold.
@@ -2415,16 +2541,21 @@ function punch(){
  if(target)damageNpc(target,25,{kind:'player'});
 }
 function jump(longJump=false){
- if(dinduManualAnimationLock||player.inCar||player.y>.03||playerDownTimer>0||pendingVehicleEntry)return;
+ const roof=getCarRoofPlatform(player.x,player.z);
+ const onCarRoof=!!roof&&player.y>=roof.height-.10;
+ if(dinduManualAnimationLock||player.inCar||(player.y>.03&&!onCarRoof)||playerDownTimer>0||pendingVehicleEntry)return;
+ const climbTarget=onCarRoof?null:findCarClimbJumpTarget();
+ playerCarClimbTarget=climbTarget;
  const push=Math.min(1,Math.hypot(stickX,stickY));
  const sprintLeap=!!longJump||(runHeld&&push>.42);
  jumpRunning=sprintLeap;jumpLandTimer=0;jumpLandWasSprint=false;
  jumpDirX=Math.sin(player.yaw);jumpDirZ=Math.cos(player.yaw);
- player.vy=sprintLeap?6.25:(push>.12?5.8:5.55);
+ player.vy=climbTarget?(sprintLeap?10.2:9.8):(sprintLeap?6.25:(push>.12?5.8:5.55));
  jumpBoostTimer=sprintLeap?.38:(push>.12?.22:0);
  jumpAirCarry=sprintLeap?2.8:(push>.12?1.45:0);
  jumpPressed=true;
 }
+
 function useSlot(){
   const gadgets=['PULSE SHIELD','SPEED BURST','GPS PING'];
   const i=gadgets.indexOf(selectedGadget);
@@ -2553,6 +2684,15 @@ function drawMini(ctx,w,h,large){
     ctx.fillStyle=n.id<4?'#3b82f6':'#ec4899';ctx.fill();ctx.lineWidth=1;ctx.strokeStyle='#ffffff';ctx.stroke();
   });
 
+  // Small bicycle markers, separate from pedestrian and car markers.
+  cyclists.forEach(c=>{
+    if(!inside(c.x,c.z))return;
+    ctx.save();ctx.translate(sx(c.x),sy(c.z));
+    ctx.font=large?'16px Arial':'10px Arial';
+    ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText('🚲',0,0);ctx.restore();
+  });
+
   // Player marker remains fixed at the centre of the nearby map.
   ctx.save();ctx.translate(sx(player.x),sy(player.z));ctx.rotate(large?(player.yaw||0):-(player.yaw||0));
   ctx.beginPath();ctx.moveTo(0,-8);ctx.lineTo(6,7);ctx.lineTo(0,4);ctx.lineTo(-6,7);ctx.closePath();
@@ -2661,11 +2801,32 @@ function render(time){
     updateStage3Simulation(dt);
     if(!player.inCar){
       const wasAirborne=player.y>.03;
+      let climbTarget=playerCarClimbTarget;
+      if(climbTarget&&climbTarget.car.reclaimed){playerCarClimbTarget=null;climbTarget=null;}
+      if(climbTarget&&player.y>climbTarget.height-.48){
+        const blend=1-Math.exp(-10*dt);
+        player.x+=(climbTarget.x-player.x)*blend;
+        player.z+=(climbTarget.z-player.z)*blend;
+      }
+      const roof=getCarRoofPlatform(player.x,player.z);
       player.vy-=24*dt;
-      player.y+=player.vy*dt;
-      if(player.y<0){
+      const nextY=player.y+player.vy*dt;
+      if(climbTarget&&player.vy<=0&&player.y>=climbTarget.height&&nextY<=climbTarget.height){
+        player.x=climbTarget.x;player.z=climbTarget.z;
+        player.y=climbTarget.height;player.vy=0;playerCarClimbTarget=null;
         if(wasAirborne){jumpLandTimer=jumpRunning?.34:.26;jumpLandWasSprint=jumpRunning;}
-        player.y=0;player.vy=0;jumpPressed=false;jumpRunning=false;jumpBoostTimer=0;jumpAirCarry=0;
+        jumpPressed=false;jumpRunning=false;jumpBoostTimer=0;jumpAirCarry=0;
+      }else if(roof&&player.vy<=0&&player.y>=roof.height-.06&&nextY<=roof.height){
+        player.y=roof.height;player.vy=0;
+        if(wasAirborne){jumpLandTimer=jumpRunning?.34:.26;jumpLandWasSprint=jumpRunning;}
+        jumpPressed=false;jumpRunning=false;jumpBoostTimer=0;jumpAirCarry=0;
+      }else{
+        player.y=nextY;
+        if(player.y<0){
+          if(wasAirborne){jumpLandTimer=jumpRunning?.34:.26;jumpLandWasSprint=jumpRunning;}
+          player.y=0;player.vy=0;playerCarClimbTarget=null;
+          jumpPressed=false;jumpRunning=false;jumpBoostTimer=0;jumpAirCarry=0;
+        }
       }
     }
     if(jumpLandTimer>0)jumpLandTimer=Math.max(0,jumpLandTimer-dt);
@@ -2721,6 +2882,43 @@ let dyn=[];
 }
 window.__DINDU3D_LINK__ = {
   player, npcs, cyclists, trafficCars, parkedCars, obstacles,
+  canCyclistMove(cyclist,x,z){
+    if(!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>98||Math.abs(z)>98)return false;
+    if(obstacles.some(o=>x>o.minX-.48&&x<o.maxX+.48&&z>o.minZ-.48&&z<o.maxZ+.48))return false;
+    if(parkedCars.some(c=>!c.reclaimed&&vehiclePointBlocked(x,z,c,.52)))return false;
+    if(trafficCars.some(c=>!c.stolen&&vehiclePointBlocked(x,z,c,.55)))return false;
+    if(!player.inCar&&playerDownTimer<=0&&Math.hypot(x-player.x,z-player.z)<.64)return false;
+    if(npcs.some(n=>Math.hypot(x-n.x,z-n.z)<.64))return false;
+    if(cyclists.some(other=>other!==cyclist&&Math.hypot(x-other.x,z-other.z)<1.00))return false;
+    return true;
+  },
+  playBicycleHorn(x,z){playDinduBicycleHorn(x,z);},
+  onCyclistImpact(cyclist,x,z){
+    if(!cyclist||cyclist.crashTimer>0||(cyclist.impactCooldown||0)>0||cyclist.speed<2.5)return false;
+    // A stationary blocker triggers the horn-and-detour behaviour. A real moving
+    // person who enters the bicycle's contact space can trigger a fall for both.
+    const playerHit=!player.inCar&&playerDownTimer<=0&&Math.hypot(stickX,stickY)>.15&&Math.hypot(x-player.x,z-player.z)<.72;
+    let victim=null;
+    for(const n of npcs){
+      if(n.state!=='walking'&&n.state!=='combat')continue;
+      if(Math.hypot(x-n.x,z-n.z)<.72){victim=n;break;}
+    }
+    if(!playerHit&&!victim)return false;
+    if(playerHit){
+      damagePlayer(5);
+      playerDownTimer=Math.max(playerDownTimer,1.30);
+      player.vy=0;playerCarClimbTarget=null;stickX=stickY=0;runHeld=false;
+    }else if(victim){
+      victim.state='down';victim.health=Math.max(1,Number(victim.health)||100);
+      victim.stateTimer=1.30;victim.respawnTimer=0;victim.combatTarget=null;
+      victim.hitReactionTimer=0;victim.punchTimer=0;victim.manualInteraction=false;
+    }
+    cyclist.crashTimer=1.30;
+    cyclist.impactCooldown=3.0;
+    cyclist.crashSide=Math.sign((playerHit?player.x:victim.x)-cyclist.x)||1;
+    cyclist.avoidPoint=null;cyclist.waitTimer=1.30;cyclist.waitedForBlock=false;
+    return true;
+  },
   get cameraState(){return {
     yaw:(player.inCar?player.yaw+cameraCarOffset:cameraYaw)+cameraOffset,
     pitch:cameraPitch,
@@ -2939,64 +3137,60 @@ function updateDinduTrafficAudio(){
   }
  }
 }
+const dinduTrafficHornTimes = new Map();
+
 function playDinduHorn(x=player.x,z=player.z){
- try{
-  const ctx=ensureDinduAudio();if(!ctx)return;
-  const dx=(Number(x)||0)-player.x,dz=(Number(z)||0)-player.z;
-  const distance=Math.hypot(dx,dz);
-  if(distance>68)return;
-  const now=ctx.currentTime;
-  const gain=ctx.createGain();
-  const panner=ctx.createStereoPanner?ctx.createStereoPanner():null;
-  const volume=.075*Math.max(.07,1-distance/78);
-  gain.gain.setValueAtTime(.0001,now);
-  gain.gain.exponentialRampToValueAtTime(volume,now+.025);
-  gain.gain.setValueAtTime(volume,now+.22);
-  gain.gain.exponentialRampToValueAtTime(.0001,now+.62);
-  if(panner){
-   const bearing=Math.atan2(dx,dz);
-   const relative=Math.atan2(Math.sin(bearing-(player.yaw||0)),Math.cos(bearing-(player.yaw||0)));
-   panner.pan.setValueAtTime(Math.max(-1,Math.min(1,Math.sin(relative))),now);
-   gain.connect(panner);panner.connect(ctx.destination);
-  }else gain.connect(ctx.destination);
-  const a=ctx.createOscillator(),b=ctx.createOscillator();
-  a.type='square';b.type='triangle';a.frequency.value=392;b.frequency.value=494;
-  a.connect(gain);b.connect(gain);
-  let cleaned=false;
-  const clean=()=>{if(cleaned)return;cleaned=true;try{a.disconnect();b.disconnect();gain.disconnect();if(panner)panner.disconnect();}catch(_){}};
-  a.onended=clean;b.onended=clean;
-  a.start(now);b.start(now);a.stop(now+.63);b.stop(now+.63);
- }catch(_){}
+  try{
+    const dx=(Number(x)||0)-player.x;
+    const dz=(Number(z)||0)-player.z;
+    const distance=Math.hypot(dx,dz);
+    if(distance>68)return;
+    const key=Math.round((Number(x)||0)/3)+':'+Math.round((Number(z)||0)/3);
+    const now=performance.now();
+    if(now-(dinduTrafficHornTimes.get(key)||0)<2600)return;
+    dinduTrafficHornTimes.set(key,now);
+    const audio=new Audio('./assets/dindu-car-horn.mp3');
+    audio.preload='auto';
+    audio.volume=Math.max(.06,Math.min(.78,.78*(1-distance/82)));
+    audio.play().catch(()=>{});
+  }catch(_){}
 }
-// Player horn is sustained while the dashboard control remains pressed.
+
 function startDinduPlayerHorn(){
- try{
-  const ctx=ensureDinduAudio();if(!ctx||dinduPlayerHorn)return;
-  const low=ctx.createOscillator(),high=ctx.createOscillator();
-  const filter=ctx.createBiquadFilter(),gain=ctx.createGain();
-  low.type='square';high.type='triangle';
-  low.frequency.value=392;high.frequency.value=494;
-  filter.type='lowpass';filter.frequency.value=1450;filter.Q.value=.7;
-  gain.gain.value=.0001;
-  low.connect(filter);high.connect(filter);filter.connect(gain);gain.connect(ctx.destination);
-  const now=ctx.currentTime;
-  gain.gain.setTargetAtTime(.085,now,.025);
-  low.start();high.start();
-  dinduPlayerHorn={ctx,low,high,filter,gain};
- }catch(_){}
+  try{
+    if(dinduPlayerHorn)return;
+    const horn=new Audio('./assets/dindu-car-horn.mp3');
+    horn.preload='auto';
+    horn.loop=true;
+    horn.volume=.82;
+    dinduPlayerHorn=horn;
+    const result=horn.play();
+    if(result&&typeof result.catch==='function'){
+      result.catch(()=>{if(dinduPlayerHorn===horn)dinduPlayerHorn=null;});
+    }
+  }catch(_){}
 }
+
 function stopDinduPlayerHorn(){
- const horn=dinduPlayerHorn;dinduPlayerHorn=null;if(!horn)return;
- try{
-  const now=horn.ctx.currentTime;
-  horn.gain.gain.cancelScheduledValues(now);
-  horn.gain.gain.setTargetAtTime(.0001,now,.035);
-  let cleaned=false;
-  const clean=()=>{if(cleaned)return;cleaned=true;try{horn.low.disconnect();horn.high.disconnect();horn.filter.disconnect();horn.gain.disconnect();}catch(_){}};
-  horn.low.onended=clean;horn.high.onended=clean;
-  horn.low.stop(now+.18);horn.high.stop(now+.18);
- }catch(_){}
+  const horn=dinduPlayerHorn;
+  dinduPlayerHorn=null;
+  if(!horn)return;
+  try{horn.pause();horn.currentTime=0;}catch(_){}
 }
+
+function playDinduBicycleHorn(x=player.x,z=player.z){
+  try{
+    const dx=(Number(x)||0)-player.x;
+    const dz=(Number(z)||0)-player.z;
+    const distance=Math.hypot(dx,dz);
+    if(distance>58)return;
+    const horn=new Audio('./assets/dindu-bicycle-horn.mp3');
+    horn.preload='auto';
+    horn.volume=Math.max(.08,Math.min(.72,.72*(1-distance/68)));
+    horn.play().catch(()=>{});
+  }catch(_){}
+}
+
 function unlockDinduAudio(){
  try{const ctx=ensureDinduAudio();if(ctx&&ctx.state==='suspended')ctx.resume().catch(()=>{});}catch(_){}
 }
@@ -3186,7 +3380,7 @@ showToast('Tap ENTER DINDU CITY to begin.');
     const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js');
     const SkeletonUtils=await import('three/addons/utils/SkeletonUtils.js');
     const link=window.__DINDU3D_LINK__;
-    let playerManualAnimation=null,manualAnimationNpcIndex=null,manualHandshakeActive=false;
+    let playerManualAnimation=null,manualAnimationNpcIndex=null,manualHandshakeActive=false,manualHandshakeElapsed=0;
     let playerWasDown=false,playerAriseTimer=0;
     if(!link||!link.player||!Array.isArray(link.obstacles)) throw new Error('Game-to-3D bridge was not found.');
 
@@ -4484,7 +4678,7 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
       prepareNpc(index){
         if(!Number.isInteger(index)||index<0||index>=link.npcs.length)return false;
         const npc=link.npcs[index];if(!npc||npc.state==='down'||npc.state==='gettingUp')return false;
-        const yaw=link.player.yaw||0;npc.x=link.player.x+Math.sin(yaw)*1.55;npc.z=link.player.z+Math.cos(yaw)*1.55;
+        const yaw=link.player.yaw||0;npc.x=link.player.x+Math.sin(yaw)*1.12;npc.z=link.player.z+Math.cos(yaw)*1.12;
         npc.yaw=yaw+Math.PI;npc.manualInteraction=true;npc.combatTarget=null;npc.punchTimer=0;npc.state='alert';npc.stateTimer=999999;manualAnimationNpcIndex=index;return true;
       },
       play(name,index=null){
@@ -4528,14 +4722,20 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
         return true;
       },
       handshake(index){
-        if(!window.__DINDU3D_MODE)return false;this.stop();if(!npcActors[index]||!this.prepareNpc(index))return false;
-        manualHandshakeActive=true;const a=playerActor.actions.idle,b=npcActors[index].actions.idle;
+        if(!window.__DINDU3D_MODE||!Number.isInteger(index)||!npcActors[index])return false;
+        this.stop();
+        if(!this.prepareNpc(index))return false;
+        manualHandshakeElapsed=0;
+        manualHandshakeActive=true;
+        const a=playerActor.actions.idle,b=npcActors[index].actions.idle;
         if(a)switchAction(playerActor.actions,a,false,playerActor.restPose);
         if(b)switchAction(npcActors[index].actions,b,false,npcActors[index].restPose);
-        window.__DINDU_MANUAL_LOCK__?.(true);document.getElementById('stopAnimationBtn')?.classList.add('active');return true;
+        window.__DINDU_MANUAL_LOCK__?.(true);
+        document.getElementById('stopAnimationBtn')?.classList.add('active');
+        return true;
       },
       stop(){
-        const old=manualAnimationNpcIndex;playerManualAnimation=null;manualHandshakeActive=false;manualAnimationNpcIndex=null;
+        const old=manualAnimationNpcIndex;playerManualAnimation=null;manualHandshakeActive=false;manualAnimationNpcIndex=null;manualHandshakeElapsed=0;
         playerActor.actions.mixer.stopAllAction();playerActor.actions.packMixer?.stopAllAction();playerActor.actions.active=null;
         for(const pose of playerActor.restPose||[]){
           pose.bone.position.copy(pose.position);
@@ -4969,7 +5169,30 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
         applyFoldedHandsPose(actor,idleFoldWeight);
       actor.group.scale.set(1,1,1);
     }
-    function applyHandshakePose(actor,t){aimRigSegment(actor,'RightShoulder','RightArm',[.42,-.30,.86],1);aimRigSegment(actor,'RightArm','RightForeArm',[.08,-.12,.99],1);aimRigSegment(actor,'RightForeArm','RightHand',[0,-.03,1],1);}
+    function applyHandshakePose(actor,t,side='right',elapsed=0){
+      const right=side==='right';
+      const shoulder=right?'RightShoulder':'LeftShoulder';
+      const arm=right?'RightArm':'LeftArm';
+      const forearm=right?'RightForeArm':'LeftForeArm';
+      const hand=right?'RightHand':'LeftHand';
+      const sign=right?1:-1;
+      const extend=Math.min(1,elapsed/.38);
+      const release=elapsed>2.05?Math.max(0,1-(elapsed-2.05)/.48):1;
+      const shake=elapsed>.38&&elapsed<2.05?Math.sin((elapsed-.38)*15)*.045:0;
+      for(const name of [shoulder,arm,forearm,hand]){
+        const bone=actor.rig?.[name];
+        const rest=actor.restPose?.find(entry=>entry.bone===bone);
+        if(bone&&rest){
+          bone.position.copy(rest.position);
+          bone.quaternion.copy(rest.quaternion);
+          bone.scale.copy(rest.scale);
+        }
+      }
+      actor.model?.updateMatrixWorld(true);
+      aimRigSegment(actor,shoulder,arm,[sign*(.30*extend),-.24*extend,.92],release);
+      aimRigSegment(actor,arm,forearm,[sign*.07,-.13*extend+shake,.99],release);
+      aimRigSegment(actor,forearm,hand,[0,-.025-shake*.25,1],release);
+    }
     function resetManualRootMotion(actor){for(const e of actor.rootMotionBones||[])e.bone.position.copy(e.position);if(actor.model&&actor.modelPosition)actor.model.position.copy(actor.modelPosition);actor.model?.updateMatrixWorld(true);}
     function updateDoor(actor,action,car,dt){
        const doors=actor&&actor.userData&&actor.userData.doorPivots||[];
@@ -5014,6 +5237,10 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
     }
     function syncActors(dt){
       const p=link.player,a=link.animationState,t=performance.now()*.001;
+      if(manualHandshakeActive){
+        manualHandshakeElapsed+=dt;
+        if(manualHandshakeElapsed>=2.65)window.__DINDU3D_ANIMATION_API__?.stop();
+      }
 
       const idleEligible=!p.inCar&&!a.moving&&!a.jumping&&!a.punching&&!a.hitReaction&&!a.sneaking&&!a.manualAnimation
         &&!a.vehicleEntering&&!a.vehicleExiting&&!a.playerDown;
@@ -5067,7 +5294,7 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
        if(playerAction&&(a.moving||a.running))playerAction.timeScale=a.running ? .72+.88*stride : .62+.72*stride;
        playerActor.actions.mixer.update(dt);playerActor.actions.packMixer?.update(dt);
        if(playerManualAnimation)resetManualRootMotion(playerActor);
-       else if(manualHandshakeActive)applyHandshakePose(playerActor,t);
+       else if(manualHandshakeActive)applyHandshakePose(playerActor,t,'right',manualHandshakeElapsed);
        else if(!isPackAction(playerActor,playerAction)&&!a.playerDown&&playerAriseTimer<=0&&!a.hitReaction&&!(a.punching&&playerActor.actions.punch))applyHumanMotion(playerActor,a.moving||a.jumping||a.vehicleEntering||a.vehicleExiting,a.punching,a.punchTime,a.sneaking,t,a.jumping,a.sprintJump,a.jumpHeight,a.landingWeight,a.landingSprint,!!a.vehicleEntering,!!a.vehicleExiting,a.vehicleEntryProgress||0,a.vehicleExitProgress??1,a.jumpVelocity||0,playerFoldWeight,playerAlerting);
        // Follow the camera orbit with a small, smooth head glance only.
        // The neutral camera angle equals the neutral head angle; no 360-degree spin.
@@ -5126,7 +5353,7 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
         switchAction(actor.actions,npcAction,false,actor.restPose);
         actor.actions.mixer.update(dt);actor.actions.packMixer?.update(dt);
         if(manualNpcActive&&playerManualAnimation)resetManualRootMotion(actor);
-        else if(manualNpcActive&&manualHandshakeActive)applyHandshakePose(actor,t);
+        else if(manualNpcActive&&manualHandshakeActive)applyHandshakePose(actor,t,'left',manualHandshakeElapsed);
         else if(!manualNpcActive&&!isPackAction(actor,npcAction)&&npc.hitReactionTimer<=0&&npc.state!=='down'&&npc.state!=='gettingUp'&&actor.userData.npcDanceTime<=0&&!(npc.punchTimer>0&&actor.actions.punch))
           applyHumanMotion(actor,npcMoving,npc.punchTimer>0,npc.punchTimer,false,t);
          // Nearby NPCs glance toward the player; distant NPCs make tiny,
@@ -5145,36 +5372,100 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
            applyHeadLook(actor,lookYaw,0,npcMoving?.58:1,dt);
          }
       });
-      // DINDU_TWO_CYCLISTS_V1: move and animate the bicycle NPCs.
+      // DINDU_CYCLIST_AVOIDANCE_V2: horn, wait, detour, and physical fall response.
       (link.cyclists||[]).forEach((cyclist,i)=>{
         const actor=cyclistActors[i];
         if(!actor||!cyclist.route||!cyclist.route.length)return;
+        cyclist.hornCooldown=Math.max(0,(cyclist.hornCooldown||0)-dt);
+        cyclist.impactCooldown=Math.max(0,(cyclist.impactCooldown||0)-dt);
+        cyclist.waitTimer=Math.max(0,(cyclist.waitTimer||0)-dt);
 
-        let remaining=cyclist.speed*dt;
-        let guard=0;
-        while(remaining>.0001&&guard++<8){
-          const target=cyclist.route[cyclist.routeIndex];
-          const dx=target[0]-cyclist.x;
-          const dz=target[1]-cyclist.z;
-          const distance=Math.hypot(dx,dz);
+        if(cyclist.crashTimer>0){
+          cyclist.crashTimer=Math.max(0,cyclist.crashTimer-dt);
+          actor.group.rotation.z=(cyclist.crashSide||1)*1.08;
+          actor.group.position.set(cyclist.x,.025,cyclist.z);
+          actor.group.visible=Math.hypot(p.x-cyclist.x,p.z-cyclist.z)<145;
+          return;
+        }
+        actor.group.rotation.z+=(0-actor.group.rotation.z)*(1-Math.exp(-9*dt));
 
-          if(distance<.0001){
-            cyclist.x=target[0];
-            cyclist.z=target[1];
-            cyclist.routeIndex=(cyclist.routeIndex+1)%cyclist.route.length;
-            continue;
+        const pathClear=(tx,tz)=>{
+          for(let n=1;n<=4;n++){
+            const f=n/4;
+            const px=cyclist.x+(tx-cyclist.x)*f;
+            const pz=cyclist.z+(tz-cyclist.z)*f;
+            if(link.canCyclistMove&&!link.canCyclistMove(cyclist,px,pz)){
+              link.onCyclistImpact?.(cyclist,px,pz);
+              return false;
+            }
           }
+          return true;
+        };
+        const moveToward=(tx,tz,maxStep)=>{
+          const dx=tx-cyclist.x,dz=tz-cyclist.z;
+          const distance=Math.hypot(dx,dz);
+          if(distance<.03)return 'arrived';
+          const step=Math.min(distance,maxStep);
+          const nx=cyclist.x+dx/distance*step;
+          const nz=cyclist.z+dz/distance*step;
+          if(!pathClear(nx,nz))return 'blocked';
+          cyclist.x=nx;cyclist.z=nz;cyclist.yaw=Math.atan2(dx,dz);
+          return step>=distance-.001?'arrived':'moved';
+        };
 
-          const step=Math.min(distance,remaining);
-          cyclist.x+=dx/distance*step;
-          cyclist.z+=dz/distance*step;
-          cyclist.yaw=Math.atan2(dx,dz);
-          remaining-=step;
-
-          if(step>=distance-.0001){
-            cyclist.x=target[0];
-            cyclist.z=target[1];
+        if(cyclist.crashTimer>0){
+          actor.group.position.set(cyclist.x,.025,cyclist.z);
+          return;
+        }
+        if(cyclist.avoidPoint){
+          const result=moveToward(cyclist.avoidPoint[0],cyclist.avoidPoint[1],cyclist.speed*dt);
+          if(result==='arrived'){cyclist.avoidPoint=null;cyclist.waitedForBlock=false;}
+          else if(result==='blocked'){cyclist.avoidPoint=null;cyclist.waitTimer=.35;}
+        }else if(cyclist.waitTimer<=0){
+          const target=cyclist.route[cyclist.routeIndex];
+          const dx=target[0]-cyclist.x,dz=target[1]-cyclist.z;
+          const routeDistance=Math.hypot(dx,dz);
+          if(routeDistance<.16){
+            cyclist.x=target[0];cyclist.z=target[1];
             cyclist.routeIndex=(cyclist.routeIndex+1)%cyclist.route.length;
+            cyclist.waitedForBlock=false;
+          }else{
+            const result=moveToward(target[0],target[1],cyclist.speed*dt);
+            if(result==='arrived'){
+              cyclist.routeIndex=(cyclist.routeIndex+1)%cyclist.route.length;
+              cyclist.waitedForBlock=false;
+            }else if(result==='blocked'){
+              if(cyclist.crashTimer>0){
+                actor.group.position.set(cyclist.x,.025,cyclist.z);
+                return;
+              }
+              if(!cyclist.waitedForBlock){
+                cyclist.waitedForBlock=true;cyclist.waitTimer=.32;
+                if(cyclist.hornCooldown<=0){
+                  link.playBicycleHorn?.(cyclist.x,cyclist.z);
+                  cyclist.hornCooldown=2.0;
+                }
+              }else{
+                const routeYaw=Math.atan2(dx,dz);
+                const sideYaws=cyclist.id%2
+                  ?[routeYaw+Math.PI/2,routeYaw-Math.PI/2]
+                  :[routeYaw-Math.PI/2,routeYaw+Math.PI/2];
+                let detour=null;
+                for(const sideYaw of sideYaws){
+                  const tx=cyclist.x+Math.sin(sideYaw)*1.35+Math.sin(routeYaw)*1.05;
+                  const tz=cyclist.z+Math.cos(sideYaw)*1.35+Math.cos(routeYaw)*1.05;
+                  if(pathClear(tx,tz)){detour=[tx,tz];break;}
+                }
+                if(cyclist.crashTimer>0){
+                  actor.group.position.set(cyclist.x,.025,cyclist.z);
+                  return;
+                }
+                if(detour){
+                  cyclist.avoidPoint=detour;cyclist.waitedForBlock=false;
+                  moveToward(detour[0],detour[1],cyclist.speed*dt);
+                }else cyclist.waitTimer=.42;
+              }
+            }
           }
         }
 
@@ -5185,8 +5476,6 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
         );
         actor.group.rotation.y+=yawDelta*(1-Math.exp(-9*dt));
         actor.group.visible=Math.hypot(p.x-cyclist.x,p.z-cyclist.z)<145;
-
-        // Both native Ride bicycle clips advance with the same frame time.
         actor.riderMixer.update(dt);
         actor.bicycleMixer.update(dt);
       });
@@ -5243,6 +5532,7 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
   }
 })();
 </script>
-<script>if ("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));}</script>
+<script>if ("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));}/* DINDU_GAMEPLAY_CORRECTION_V1 */
+</script>
 </body>
 </html>
