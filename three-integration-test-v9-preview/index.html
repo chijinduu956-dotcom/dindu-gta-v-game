@@ -896,9 +896,8 @@ function makeSidewalkRoute(bx,bz){
  return [[x0,z0],[x0,z1],[x1,z1],[x1,z0]];
 }
 const pedestrianCells=[
- [-2,-1],[-1,0],[0,1],[1,-2],
- // Six additional female pedestrians: separate city blocks, same safe sidewalk routes.
- [-2,2],[-1,-2],[0,-2],[1,1],[2,-1],[2,2]
+ // Four Ara-style male pedestrians on separate city blocks.
+ [-2,-1],[-1,0],[0,1],[1,-2]
 ];
 const npcs=pedestrianCells.map((cell,id)=>{
  const route=makeSidewalkRoute(cell[0],cell[1]),start=route[0];
@@ -2210,13 +2209,13 @@ let playerVehicleImpactCooldown=0;
 function getCarRoofProfile(car){
   const type=car?.modelType||'sedan';
   const profiles={
-    sedan:{halfWidth:.50,halfDepth:.70,height:1.49},
+    sedan:{halfWidth:.56,halfDepth:.77,height:1.49},
     hatchback:{halfWidth:.49,halfDepth:.62,height:1.51},
     'older-sedan':{halfWidth:.51,halfDepth:.75,height:1.49},
     suv:{halfWidth:.55,halfDepth:.70,height:1.73},
     wagon:{halfWidth:.51,halfDepth:.74,height:1.57},
     van:{halfWidth:.59,halfDepth:.61,height:1.82},
-    'kairo-piko':{halfWidth:.78,halfDepth:.70,height:1.55}
+    'kairo-piko':{halfWidth:.87,halfDepth:.80,height:1.55}
   };
   return profiles[type]||profiles.sedan;
 }
@@ -2237,7 +2236,7 @@ function getCarRoofPlatform(x,z){
 
 function findCarClimbJumpTarget(){
   const fx=Math.sin(player.yaw||0),fz=Math.cos(player.yaw||0);
-  let best=null,bestDistance=4.8;
+  let best=null,bestDistance=5.2;
   for(const car of parkedCars){
     if(!car||car.reclaimed)continue;
     const profile=getCarRoofProfile(car);
@@ -2252,7 +2251,7 @@ function findCarClimbJumpTarget(){
     const distance=Math.hypot(vx,vz);
     if(distance<.22||distance>bestDistance)continue;
     const facing=(vx*fx+vz*fz)/(distance||1);
-    if(facing<.05)continue;
+    if(facing<-.35)continue;
     bestDistance=distance;
     best={car,x:worldX,z:worldZ,height:profile.height};
   }
@@ -2681,16 +2680,19 @@ function drawMini(ctx,w,h,large){
   npcs.forEach(n=>{
     if(n.state==='down'||!inside(n.x,n.z))return;
     ctx.beginPath();ctx.arc(sx(n.x),sy(n.z),large?4.3:3.4,0,Math.PI*2);
-    ctx.fillStyle=n.id<4?'#3b82f6':'#ec4899';ctx.fill();ctx.lineWidth=1;ctx.strokeStyle='#ffffff';ctx.stroke();
+    ctx.fillStyle='#3b82f6';ctx.fill();ctx.lineWidth=1;ctx.strokeStyle='#ffffff';ctx.stroke();
   });
 
-  // Small bicycle markers, separate from pedestrian and car markers.
+  // Bicycle markers are vector-drawn so Android does not depend on emoji fonts.
   cyclists.forEach(c=>{
     if(!inside(c.x,c.z))return;
+    const r=large?3.7:2.6;
     ctx.save();ctx.translate(sx(c.x),sy(c.z));
-    ctx.font=large?'16px Arial':'10px Arial';
-    ctx.textAlign='center';ctx.textBaseline='middle';
-    ctx.fillText('🚲',0,0);ctx.restore();
+    ctx.strokeStyle='#63e6ff';ctx.lineWidth=large?1.7:1.35;ctx.lineCap='round';ctx.lineJoin='round';
+    ctx.beginPath();ctx.arc(-r,0,r,0,Math.PI*2);ctx.arc(r,0,r,0,Math.PI*2);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-r,0);ctx.lineTo(-.20,-r*.78);ctx.lineTo(r,0);ctx.lineTo(-r,0);
+    ctx.moveTo(-.20,-r*.78);ctx.lineTo(.16,-r*1.08);ctx.lineTo(r*.70,-r*1.08);ctx.stroke();
+    ctx.restore();
   });
 
   // Player marker remains fixed at the centre of the nearby map.
@@ -3452,6 +3454,12 @@ showToast('Tap ENTER DINDU CITY to begin.');
     const femaleNpcTemplate=femaleNpcGLTF.scene;
     const femaleNpcFit=fitModel(femaleNpcTemplate,1.78,null);
     femaleNpcTemplate.updateMatrixWorld(true);
+    // DINDU_ARA_NPC_INTEGRATION_V2: independent male NPC template; main player model stays unchanged.
+    const araNpcGLTF=await loader.loadAsync('./assets/dindu-ara-npc.glb');
+    const araNpcTemplate=araNpcGLTF.scene;
+    const araNpcFit=fitModel(araNpcTemplate,1.78,null);
+    araNpcTemplate.updateMatrixWorld(true);
+    console.info('DINDU Ara NPC GLB loaded:',{fit:araNpcFit,animations:araNpcGLTF.animations.map(c=>c.name)});
     console.info('DINDU female NPC GLB loaded:',femaleNpcFit);
 
     // Original cyclist assets: preserve their materials, geometry and relative transforms.
@@ -3792,10 +3800,11 @@ showToast('Tap ENTER DINDU CITY to begin.');
     const makeHuman=(cloneModel=true,npcVariant=null,customTemplate=null,rigKey=null)=>{
       const group=new THREE.Group();
       const isFemaleNpc=npcVariant!==null&&npcVariant>=4&&npcVariant<=9;
+      const isAraNpc=customTemplate===araNpcTemplate;
       const sourceTemplate=customTemplate||(isFemaleNpc?femaleNpcTemplate:playerTemplate);
       const model=cloneModel?SkeletonUtils.clone(sourceTemplate):sourceTemplate;
-      if(isFemaleNpc)applyDinduFemaleNpcAppearance(model,npcVariant);
-      else if(npcVariant!==null)applyDinduNpcAppearance(model,npcVariant);
+      if(!isAraNpc){if(isFemaleNpc)applyDinduFemaleNpcAppearance(model,npcVariant);
+      else if(npcVariant!==null)applyDinduNpcAppearance(model,npcVariant);}
       model.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
        group.add(model);
        scene.add(group);
@@ -3833,8 +3842,20 @@ showToast('Tap ENTER DINDU CITY to begin.');
          if(o.isBone)restPose.push({bone:o,position:o.position.clone(),quaternion:o.quaternion.clone(),scale:o.scale.clone()});
        });
        const mixer=new THREE.AnimationMixer(model);
-       const clips=customTemplate?[]:(playerGLTF.animations||[]);
-       const find=(pattern)=>{const clip=clips.find(c=>pattern.test(c.name));return clip?mixer.clipAction(clip):null;};
+       const clips=customTemplate===araNpcTemplate?(araNpcGLTF.animations||[]):(customTemplate?[]:(playerGLTF.animations||[]));
+       const find=(pattern)=>{
+         let resolved=pattern;
+         if(isAraNpc){
+           const key=pattern.source;
+           if(key==='^idle$')resolved=/look around/i;
+           else if(key==='casual.?walk'||key==='^(walking|walk)$'||key==='^running$|^run$')resolved=/^walk-loop$/i;
+           else if(key==='punch|attack|fight')resolved=/^punch$/i;
+           else if(key==='^dead$|death')resolved=/^knockdown$/i;
+           else if(key==='^arise$|get.?up|stand.?up')resolved=/get up \(from back\)/i;
+         }
+         const clip=clips.find(c=>resolved.test(c.name));
+         return clip?mixer.clipAction(clip):null;
+       };
        const actions={
  idle:find(/^idle$/i),
  casualWalk:find(/casual.?walk/i),
@@ -3869,7 +3890,7 @@ showToast('Tap ENTER DINDU CITY to begin.');
          }
          if(/neck|head/.test(name))headBones.push({bone:o,name,x:o.rotation.x,y:o.rotation.y,z:o.rotation.z,neck:/neck/.test(name)});
        });
-       return {group,shadow,model,modelPosition,rootMotionBones,rig,actions,breathBones,armBones,legBones,headBones,restPose,userData:{},animationRigKey:rigKey||(isFemaleNpc?'female':'player'),
+       return {group,shadow,model,modelPosition,rootMotionBones,rig,actions,breathBones,armBones,legBones,headBones,restPose,userData:{isAraNpc},animationRigKey:rigKey||(isAraNpc?'ara-npc':(isFemaleNpc?'female':'player')) ,
        };
     };
 
@@ -4761,7 +4782,7 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
     // natural shoulder/chest width. This changes X only, never vertical scale.
     playerActor.model.scale.x *= 1.08;
     playerActor.model.updateMatrixWorld(true);
-    const npcActors=link.npcs.map((npc,i)=>makeHuman(true,i));
+    const npcActors=link.npcs.map((npc,i)=>makeHuman(true,i,araNpcTemplate,'ara-npc'));
 
     const makeCyclist=(data)=>{
       const group=new THREE.Group();
@@ -5308,7 +5329,7 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
          applyHeadLook(playerActor,headYaw,headPitch,1,dt);
        }
       link.npcs.forEach((npc,i)=>{
-        if(!npcActors[i])npcActors[i]=makeHuman(true,i);
+        if(!npcActors[i])npcActors[i]=makeHuman(true,i,araNpcTemplate,'ara-npc');
         const actor=npcActors[i];
     actor.userData.npcDanceCooldown=(actor.userData.npcDanceCooldown|| (6+Math.random()*12))-dt;
     actor.userData.npcDanceTime=Math.max(0,(actor.userData.npcDanceTime||0)-dt);
@@ -5325,8 +5346,8 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
         let npcAction=null;
         const manualNpcActive=manualAnimationNpcIndex===i&&(!!playerManualAnimation||manualHandshakeActive);
         const danceNames=['allNightDance','boomDance','youGroove','skill01'];
-        if(npcDown)npcAction=npcKnockdownAction||actor.actions.dead||null;
-        else if(npc.state==='gettingUp')npcAction=packAction(actor,'packGetUpBack',actor.actions.arise)||null;
+        if(npcDown)npcAction=actor.userData.isAraNpc?(actor.actions.dead||npcKnockdownAction||null):(npcKnockdownAction||actor.actions.dead||null);
+        else if(npc.state==='gettingUp')npcAction=actor.userData.isAraNpc?(actor.actions.arise||packAction(actor,'packGetUpBack',null)):(packAction(actor,'packGetUpBack',actor.actions.arise)||null);
         else if(manualNpcActive)npcAction=manualHandshakeActive?(actor.actions.idle||null):(actor.actions[playerManualAnimation]||null);
         else if(npc.hitReactionTimer>0)npcAction=packAction(actor,npc.hitReactionName||'packHitReaction',actor.actions.unsteadyWalk||actor.actions.idle);
         else if(npc.punchTimer>0)npcAction=packAction(actor,'packPunch',actor.actions.punch)||null;
@@ -5342,8 +5363,8 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
             actor.userData.npcDanceCooldown=12+Math.random()*18;
           }
         }
-        if(!npcAction&&!npcDown&&!npcMoving)npcAction=packAction(actor,'packIdle',actor.actions.idle)||null;
-        if(!npcAction&&npcMoving)npcAction=packAction(actor,'packWalk',actor.actions.walk||actor.actions.run)||null;
+        if(!npcAction&&!npcDown&&!npcMoving)npcAction=actor.userData.isAraNpc?(actor.actions.idle||null):(packAction(actor,'packIdle',actor.actions.idle)||null);
+        if(!npcAction&&npcMoving)npcAction=actor.userData.isAraNpc?(actor.actions.walk||actor.actions.run||null):(packAction(actor,'packWalk',actor.actions.walk||actor.actions.run)||null);
         if((npc.punchTimer>0||npc.hitReactionTimer>0||npcDown||npc.state==='gettingUp')&&npcAction){
           npcAction.setLoop(THREE.LoopOnce,1);npcAction.clampWhenFinished=true;
         }
@@ -5354,7 +5375,7 @@ const playerActor=makeHuman(true,null,araTemplate,'ara');
         actor.actions.mixer.update(dt);actor.actions.packMixer?.update(dt);
         if(manualNpcActive&&playerManualAnimation)resetManualRootMotion(actor);
         else if(manualNpcActive&&manualHandshakeActive)applyHandshakePose(actor,t,'left',manualHandshakeElapsed);
-        else if(!manualNpcActive&&!isPackAction(actor,npcAction)&&npc.hitReactionTimer<=0&&npc.state!=='down'&&npc.state!=='gettingUp'&&actor.userData.npcDanceTime<=0&&!(npc.punchTimer>0&&actor.actions.punch))
+        else if(!actor.userData.isAraNpc&&!manualNpcActive&&!isPackAction(actor,npcAction)&&npc.hitReactionTimer<=0&&npc.state!=='down'&&npc.state!=='gettingUp'&&actor.userData.npcDanceTime<=0&&!(npc.punchTimer>0&&actor.actions.punch))
           applyHumanMotion(actor,npcMoving,npc.punchTimer>0,npc.punchTimer,false,t);
          // Nearby NPCs glance toward the player; distant NPCs make tiny,
          // occasional idle glances. Their torso and feet keep their own heading.
