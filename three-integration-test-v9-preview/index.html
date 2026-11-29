@@ -3248,6 +3248,12 @@ showToast('Tap ENTER DINDU CITY to begin.');
       return {width:finalSize.x,height:finalSize.y,depth:finalSize.z,bottom:grounded.min.y};
     };
     const playerGLTF=await loader.loadAsync('./assets/dindu-player-animated.glb');
+    // DINDU_ARA_PLAYER_V1: load the replacement playable character.
+    const araGLTF=await loader.loadAsync('./assets/dindu-ara3d-test.glb');
+    const araTemplate=araGLTF.scene;
+    const araFit=fitModel(araTemplate,1.78,null);
+    araTemplate.updateMatrixWorld(true);
+    console.info('DINDU Ara test GLB loaded:',araFit);
     const femaleNpcGLTF=await loader.loadAsync('./assets/dindu-female-ema.glb');
     const femaleNpcTemplate=femaleNpcGLTF.scene;
     const femaleNpcFit=fitModel(femaleNpcTemplate,1.78,null);
@@ -3589,10 +3595,10 @@ showToast('Tap ENTER DINDU CITY to begin.');
       });
     };
 
-    const makeHuman=(cloneModel=true,npcVariant=null)=>{
+    const makeHuman=(cloneModel=true,npcVariant=null,customTemplate=null,rigKey=null)=>{
       const group=new THREE.Group();
       const isFemaleNpc=npcVariant!==null&&npcVariant>=4&&npcVariant<=9;
-      const sourceTemplate=isFemaleNpc?femaleNpcTemplate:playerTemplate;
+      const sourceTemplate=customTemplate||(isFemaleNpc?femaleNpcTemplate:playerTemplate);
       const model=cloneModel?SkeletonUtils.clone(sourceTemplate):sourceTemplate;
       if(isFemaleNpc)applyDinduFemaleNpcAppearance(model,npcVariant);
       else if(npcVariant!==null)applyDinduNpcAppearance(model,npcVariant);
@@ -3633,7 +3639,7 @@ showToast('Tap ENTER DINDU CITY to begin.');
          if(o.isBone)restPose.push({bone:o,position:o.position.clone(),quaternion:o.quaternion.clone(),scale:o.scale.clone()});
        });
        const mixer=new THREE.AnimationMixer(model);
-       const clips=playerGLTF.animations||[];
+       const clips=customTemplate?[]:(playerGLTF.animations||[]);
        const find=(pattern)=>{const clip=clips.find(c=>pattern.test(c.name));return clip?mixer.clipAction(clip):null;};
        const actions={
  idle:find(/^idle$/i),
@@ -3669,7 +3675,7 @@ showToast('Tap ENTER DINDU CITY to begin.');
          }
          if(/neck|head/.test(name))headBones.push({bone:o,name,x:o.rotation.x,y:o.rotation.y,z:o.rotation.z,neck:/neck/.test(name)});
        });
-       return {group,shadow,model,modelPosition,rootMotionBones,rig,actions,breathBones,armBones,legBones,headBones,restPose,userData:{},animationRigKey:isFemaleNpc?'female':'player',
+       return {group,shadow,model,modelPosition,rootMotionBones,rig,actions,breathBones,armBones,legBones,headBones,restPose,userData:{},animationRigKey:rigKey||(isFemaleNpc?'female':'player'),
        };
     };
 
@@ -3769,7 +3775,7 @@ const getPackAnimationAction=(actor,name)=>{
   const targetSkin=findSkinnedMesh(actor.model);
   if(!targetSkin)return null;
 
-  const rigKey=actor.animationRigKey==='female'?'female':'player';
+  const rigKey=actor.animationRigKey||'player';
   let rigCache=retargetedPackClipCache.get(rigKey);
   if(!rigCache){
     rigCache=new Map();
@@ -4465,7 +4471,7 @@ const makeCar=(tint,modelType='sedan')=>{
       group.scale.set(typeScale[0],typeScale[1],typeScale[2]);
       scene.add(group);return group;
     };
-const playerActor=makeHuman(true);
+const playerActor=makeHuman(true,null,araTemplate,'ara');
     window.__DINDU3D_ANIMATION_API__ = {
       attackDuration(){
         const name=link.animationState.punchCombo?'packPunchCombo':'packPunch';
@@ -4620,8 +4626,8 @@ const playerActor=makeHuman(true);
       driver.position.set((seat==='passenger'?.42:-.42)/(s.x||1),.04/(s.y||1),.18/(s.z||1));
       driver.rotation.set(0,0,0);
     }
-    function attachDriver(carActor,seat='driver'){
-      const driver=SkeletonUtils.clone(playerTemplate);
+    function attachDriver(carActor,seat='driver',characterTemplate=playerTemplate){
+      const driver=SkeletonUtils.clone(characterTemplate);
       const rig={};
       driver.traverse(o=>{
         if(o.isBone){
@@ -4662,7 +4668,7 @@ const playerActor=makeHuman(true);
     }
     const trafficDrivers=trafficActors.map(car=>attachDriver(car,'driver'));
     const trafficPassengers=trafficActors.map(car=>attachDriver(car,'passenger'));
-    const playerDriver=attachDriver(activeCar,'driver');
+    const playerDriver=attachDriver(activeCar,'driver',araTemplate);
 
     const clock=new THREE.Clock();
     let visualPlayerYaw=null;
@@ -5008,6 +5014,7 @@ const playerActor=makeHuman(true);
     }
     function syncActors(dt){
       const p=link.player,a=link.animationState,t=performance.now()*.001;
+
       const idleEligible=!p.inCar&&!a.moving&&!a.jumping&&!a.punching&&!a.hitReaction&&!a.sneaking&&!a.manualAnimation
         &&!a.vehicleEntering&&!a.vehicleExiting&&!a.playerDown;
       if(a.playerDown){playerWasDown=true;playerAriseTimer=0;if(playerManualAnimation||manualHandshakeActive)window.__DINDU3D_ANIMATION_API__?.stop();playerManualAnimation=null;}
